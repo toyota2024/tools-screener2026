@@ -1,0 +1,755 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stock Screener — S&P 500 / NASDAQ</title>
+<style>
+:root {
+  --bg: #0f1117; --card: #1a1d27; --border: #2a2d3a;
+  --text: #e2e8f0; --muted: #8892a4; --accent: #d97757;
+  --blue: #4f8ef7; --green: #4ade80; --red: #f87171;
+  --yellow: #facc15;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 14px; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+/* HEADER */
+header { background: var(--card); border-bottom: 1px solid var(--border); padding: 10px 20px; display: flex; align-items: center; gap: 14px; flex-shrink: 0; }
+header h1 { font-size: 15px; font-weight: 700; color: var(--accent); white-space: nowrap; }
+.api-wrap { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.api-wrap label { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.api-wrap input { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 4px 10px; border-radius: 5px; font-size: 12px; width: 230px; }
+.api-wrap input:focus { outline: none; border-color: var(--accent); }
+.btn { padding: 5px 13px; border-radius: 5px; border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; transition: all 0.15s; white-space: nowrap; }
+.btn:hover { color: var(--text); border-color: var(--accent); }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; font-size: 13px; padding: 7px 18px; width: 100%; }
+.btn-primary:hover { background: #e8855e; border-color: #e8855e; color: #fff; }
+.btn-copy { background: rgba(79,142,247,0.12); border-color: var(--blue); color: var(--blue); font-size: 12px; }
+.btn-copy:hover { background: rgba(79,142,247,0.22); color: var(--blue); border-color: var(--blue); }
+.btn-sm { padding: 4px 11px; font-size: 11px; }
+a.back-link { color: var(--muted); font-size: 11px; text-decoration: none; }
+a.back-link:hover { color: var(--accent); }
+
+/* LAYOUT */
+.main { display: flex; flex: 1; overflow: hidden; min-height: 0; }
+
+/* SIDEBAR */
+.sidebar { width: 248px; flex-shrink: 0; background: var(--card); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+.sidebar-body { flex: 1; overflow-y: auto; padding: 14px; }
+.fs { margin-bottom: 16px; }
+.fs-title { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 8px; display: flex; align-items: center; gap: 5px; }
+.badge-t { background: rgba(79,142,247,0.15); color: var(--blue); font-size: 9px; padding: 1px 5px; border-radius: 3px; font-weight: 700; }
+.check-list { display: flex; flex-direction: column; gap: 3px; }
+.cl { display: flex; align-items: center; gap: 7px; padding: 4px 5px; border-radius: 5px; cursor: pointer; user-select: none; }
+.cl:hover { background: rgba(255,255,255,0.04); }
+.cl input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 13px; height: 13px; border: 1px solid var(--border); border-radius: 3px; cursor: pointer; flex-shrink: 0; position: relative; transition: all 0.1s; }
+.cl input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+.cl input[type=checkbox]:checked::after { content: ''; position: absolute; left: 3px; top: 1px; width: 5px; height: 8px; border: 2px solid #fff; border-top: none; border-left: none; transform: rotate(45deg); }
+.cl span { font-size: 12px; color: var(--text); }
+.rr { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 5px; }
+.ri { display: flex; flex-direction: column; gap: 2px; }
+.ri label { font-size: 10px; color: var(--muted); }
+.ri input { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 4px 7px; border-radius: 4px; font-size: 12px; width: 100%; }
+.ri input:focus { outline: none; border-color: var(--accent); }
+.ri.full { grid-column: 1 / -1; }
+.hint { font-size: 10px; color: var(--muted); margin-top: 5px; line-height: 1.4; }
+.radio-row { display: flex; gap: 4px; flex-wrap: wrap; }
+.rbtn { padding: 3px 9px; border-radius: 4px; border: 1px solid var(--border); background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
+.rbtn.on { background: rgba(217,119,87,0.15); border-color: var(--accent); color: var(--accent); }
+
+/* FOOTER DE SIDEBAR */
+.sidebar-footer { padding: 12px 14px; border-top: 1px solid var(--border); flex-shrink: 0; display: flex; flex-direction: column; gap: 7px; }
+.status-msg { font-size: 11px; color: var(--muted); text-align: center; min-height: 15px; }
+.action-row { display: flex; gap: 6px; }
+.action-row .btn { flex: 1; text-align: center; }
+
+/* PANEL DERECHO */
+.rpanel { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; }
+
+/* BARRA SUPERIOR RESULTADOS */
+.res-hdr { background: var(--card); border-bottom: 1px solid var(--border); padding: 8px 16px; display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
+.res-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.res-count b { color: var(--text); font-size: 14px; }
+.prog { flex: 1; height: 3px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.prog-bar { height: 100%; background: var(--accent); width: 0; transition: width 0.4s; border-radius: 2px; }
+#enrich-lbl { font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+/* TABLA */
+.tbl-wrap { flex: 1; overflow: auto; min-height: 0; }
+table { width: 100%; border-collapse: collapse; }
+thead { position: sticky; top: 0; z-index: 5; }
+th { background: var(--card); padding: 8px 14px; text-align: left; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); border-bottom: 1px solid var(--border); white-space: nowrap; cursor: pointer; user-select: none; }
+th:hover { color: var(--text); }
+th.sorted { color: var(--accent); }
+th .si { font-size: 9px; opacity: 0.5; }
+th.sorted .si { opacity: 1; }
+td { padding: 10px 14px; border-bottom: 1px solid rgba(42,45,58,0.4); vertical-align: middle; }
+tr:hover td { background: rgba(255,255,255,0.02); }
+
+/* Columnas específicas */
+.sym-cell { font-size: 18px; font-weight: 800; font-family: monospace; color: var(--accent); letter-spacing: 1px; }
+.price-cell { font-family: monospace; font-size: 14px; color: var(--text); }
+.entry-cell { font-family: monospace; font-size: 14px; font-weight: 700; color: var(--green); }
+.stop-cell  { font-family: monospace; font-size: 13px; color: var(--red); }
+.chip { display: inline-block; padding: 3px 9px; border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
+.chip-sw { background: rgba(74,222,128,0.15); color: var(--green); border: 1px solid rgba(74,222,128,0.3); }
+.chip-id { background: rgba(79,142,247,0.15); color: var(--blue); border: 1px solid rgba(79,142,247,0.3); }
+.chip-w  { background: rgba(136,146,164,0.1);  color: var(--muted); border: 1px solid var(--border); }
+.meta-cell { font-size: 11px; color: var(--muted); line-height: 1.7; }
+.meta-cell span { color: var(--text); font-family: monospace; }
+
+/* ESTADO VACÍO */
+.empty { padding: 80px 20px; text-align: center; color: var(--muted); }
+.empty .ico { font-size: 32px; margin-bottom: 12px; }
+.empty p { font-size: 13px; line-height: 1.8; }
+.empty strong { color: var(--text); }
+
+/* NOTIFICACIÓN COPIA */
+#copy-toast { position: fixed; bottom: 24px; right: 24px; background: var(--card); border: 1px solid var(--green); color: var(--green); padding: 8px 16px; border-radius: 6px; font-size: 12px; font-weight: 600; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+#copy-toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📈 Stock Screener — S&amp;P 500 / NASDAQ / NYSE</h1>
+  <div class="api-wrap">
+    <label>FMP API Key:</label>
+    <input type="password" id="api-key" placeholder="financialmodelingprep.com">
+    <button class="btn btn-sm" onclick="saveKey()">Guardar</button>
+  </div>
+  <a class="back-link" href="/">← Dashboard</a>
+</header>
+
+<div class="main">
+
+  <!-- ═══ FILTROS ═══ -->
+  <div class="sidebar">
+    <div class="sidebar-body">
+
+      <div class="fs">
+        <div class="fs-title">Universo</div>
+        <div class="check-list">
+          <label class="cl"><input type="checkbox" id="ex-nasdaq" checked><span>NASDAQ</span></label>
+          <label class="cl"><input type="checkbox" id="ex-nyse"   checked><span>NYSE</span></label>
+          <label class="cl"><input type="checkbox" id="ex-sp500"  checked><span>Incluir S&amp;P 500</span></label>
+        </div>
+      </div>
+
+      <div class="fs">
+        <div class="fs-title">Sector</div>
+        <div class="check-list" id="sector-list">
+          <label class="cl"><input type="checkbox" value="Technology" checked><span>Tecnología</span></label>
+          <label class="cl"><input type="checkbox" value="Healthcare"><span>Salud</span></label>
+          <label class="cl"><input type="checkbox" value="Financial Services"><span>Financiero</span></label>
+          <label class="cl"><input type="checkbox" value="Consumer Cyclical"><span>Consumo Cíclico</span></label>
+          <label class="cl"><input type="checkbox" value="Industrials"><span>Industriales</span></label>
+          <label class="cl"><input type="checkbox" value="Energy"><span>Energía</span></label>
+          <label class="cl"><input type="checkbox" value="Communication Services"><span>Comunicaciones</span></label>
+          <label class="cl"><input type="checkbox" value="Consumer Defensive"><span>Consumo Defensivo</span></label>
+          <label class="cl"><input type="checkbox" value="Utilities"><span>Utilities</span></label>
+          <label class="cl"><input type="checkbox" value="Real Estate"><span>Real Estate</span></label>
+          <label class="cl"><input type="checkbox" value="Basic Materials"><span>Mat. Primas</span></label>
+        </div>
+      </div>
+
+      <div class="fs">
+        <div class="fs-title">Capitalización</div>
+        <div class="check-list">
+          <label class="cl"><input type="checkbox" id="cap-large" checked><span>Large Cap (&gt;$10B)</span></label>
+          <label class="cl"><input type="checkbox" id="cap-mid"><span>Mid Cap ($2B – $10B)</span></label>
+          <label class="cl"><input type="checkbox" id="cap-small"><span>Small Cap (&lt;$2B)</span></label>
+        </div>
+      </div>
+
+      <div class="fs">
+        <div class="fs-title">Fundamentales</div>
+        <div class="rr">
+          <div class="ri"><label>P/E mín</label><input type="number" id="pe-min" placeholder="0" min="0"></div>
+          <div class="ri"><label>P/E máx</label><input type="number" id="pe-max" placeholder="50" min="0"></div>
+          <div class="ri full"><label>EPS mínimo</label><input type="number" id="eps-min" placeholder="0" step="0.1"></div>
+        </div>
+      </div>
+
+      <div class="fs">
+        <div class="fs-title">Precio &amp; Volumen</div>
+        <div class="rr">
+          <div class="ri"><label>Precio mín $</label><input type="number" id="price-min" placeholder="5" min="0"></div>
+          <div class="ri"><label>Precio máx $</label><input type="number" id="price-max" placeholder="1000" min="0"></div>
+          <div class="ri full"><label>Volumen mín diario</label><input type="number" id="vol-min" placeholder="500000" step="100000"></div>
+        </div>
+      </div>
+
+      <div class="fs">
+        <div class="fs-title">RSI (14) <span class="badge-t">Técnico</span></div>
+        <div class="rr">
+          <div class="ri"><label>RSI mín</label><input type="number" id="rsi-min" placeholder="0"  min="0" max="100"></div>
+          <div class="ri"><label>RSI máx</label><input type="number" id="rsi-max" placeholder="60" min="0" max="100"></div>
+        </div>
+      </div>
+
+      <div class="fs">
+        <div class="fs-title">Bollinger %B <span class="badge-t">Técnico</span></div>
+        <div class="rr">
+          <div class="ri"><label>%B mín</label><input type="number" id="bb-min" placeholder="0"  min="0" max="100" step="5"></div>
+          <div class="ri"><label>%B máx</label><input type="number" id="bb-max" placeholder="35" min="0" max="100" step="5"></div>
+        </div>
+        <p class="hint">%B &lt; 35% = cerca de banda inferior → mean reversion</p>
+      </div>
+
+      <div class="fs">
+        <div class="fs-title">Tendencia MA <span class="badge-t">Técnico</span></div>
+        <div class="radio-row" id="ma-rg">
+          <button class="rbtn on" data-v="any"  onclick="setMA('any')">Todas</button>
+          <button class="rbtn"    data-v="bull" onclick="setMA('bull')">▲ Alcista</button>
+          <button class="rbtn"    data-v="bear" onclick="setMA('bear')">▼ Bajista</button>
+        </div>
+      </div>
+
+      <div class="fs">
+        <div class="fs-title">Tipo de entrada</div>
+        <div class="check-list">
+          <label class="cl"><input type="checkbox" id="sig-sw" checked><span>Swing Trading</span></label>
+          <label class="cl"><input type="checkbox" id="sig-id" checked><span>Intradía</span></label>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="status-msg" id="status-msg"></div>
+      <button class="btn btn-primary" onclick="runSearch()">🔍 Buscar acciones</button>
+      <div class="action-row">
+        <button class="btn" onclick="clearSearch()">🗑 Limpiar</button>
+        <button class="btn" onclick="newSearch()">↺ Nueva búsqueda</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ RESULTADOS ═══ -->
+  <div class="rpanel">
+
+    <div class="res-hdr">
+      <div class="res-count"><b id="res-n">0</b> acciones encontradas</div>
+      <div class="prog"><div class="prog-bar" id="prog"></div></div>
+      <span id="enrich-lbl"></span>
+      <button class="btn btn-copy" id="copy-btn" onclick="copyTickers()" style="display:none">
+        📋 Copiar tickers
+      </button>
+    </div>
+
+    <div class="tbl-wrap">
+      <div class="empty" id="empty">
+        <div class="ico">📊</div>
+        <p>Introduce tu API key de <strong>Financial Modeling Prep</strong>,<br>
+           selecciona los filtros y pulsa <strong>Buscar acciones</strong>.</p>
+        <p style="margin-top:10px;font-size:11px;">
+          API gratuita (250 req/día) en <strong>financialmodelingprep.com</strong>
+        </p>
+      </div>
+
+      <table id="main-tbl" style="display:none">
+        <thead>
+          <tr>
+            <th onclick="sort('symbol')">Ticker <span class="si">↕</span></th>
+            <th onclick="sort('price')">Precio actual <span class="si">↕</span></th>
+            <th onclick="sort('_entry')">Entrada sugerida <span class="si">↕</span></th>
+            <th onclick="sort('_stop')">Stop Loss <span class="si">↕</span></th>
+            <th onclick="sort('_sigRank')">Señal <span class="si">↕</span></th>
+            <th onclick="sort('_rsi')">Contexto técnico <span class="si">↕</span></th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+  </div>
+</div>
+
+<div id="copy-toast">✓ Tickers copiados al portapapeles</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════════════
+const S = {
+  apiKey: localStorage.getItem('fmp_key') || '',
+  results: [],
+  filtered: [],
+  sortCol: '_sigRank',
+  sortDir: -1,
+  maFilter: 'any',
+};
+document.getElementById('api-key').value = S.apiKey;
+
+function saveKey() {
+  S.apiKey = document.getElementById('api-key').value.trim();
+  localStorage.setItem('fmp_key', S.apiKey);
+  flash('API key guardada ✓');
+}
+
+// ═══════════════════════════════════════════════════════════════
+// INDICATORS
+// ═══════════════════════════════════════════════════════════════
+function calcSMA(cl, p) {
+  const o = Array(cl.length).fill(null);
+  let s = 0;
+  for (let i = 0; i < cl.length; i++) {
+    s += cl[i];
+    if (i >= p) s -= cl[i - p];
+    if (i >= p - 1) o[i] = s / p;
+  }
+  return o;
+}
+
+function calcEMA(cl, p) {
+  const o = Array(cl.length).fill(null);
+  const k = 2 / (p + 1);
+  let e = null;
+  for (let i = 0; i < cl.length; i++) {
+    if (i < p - 1) continue;
+    e = e === null ? cl.slice(0, p).reduce((a, b) => a + b, 0) / p : cl[i] * k + e * (1 - k);
+    o[i] = e;
+  }
+  return o;
+}
+
+function calcBB(cl, p = 20, k = 2) {
+  const mid = calcSMA(cl, p);
+  const upper = Array(cl.length).fill(null);
+  const lower = Array(cl.length).fill(null);
+  const pctB  = Array(cl.length).fill(null);
+  const bw    = Array(cl.length).fill(null);
+  for (let i = p - 1; i < cl.length; i++) {
+    const sl = cl.slice(i - p + 1, i + 1);
+    const m  = mid[i];
+    const sd = Math.sqrt(sl.reduce((a, x) => a + (x - m) ** 2, 0) / p);
+    upper[i] = m + k * sd;
+    lower[i] = m - k * sd;
+    const rng = upper[i] - lower[i];
+    pctB[i]  = rng > 0 ? (cl[i] - lower[i]) / rng : 0.5;
+    bw[i]    = rng / m;
+  }
+  return { mid, upper, lower, pctB, bw };
+}
+
+function calcRSI(cl, p = 14) {
+  const o = Array(cl.length).fill(null);
+  if (cl.length < p + 1) return o;
+  let g = 0, l = 0;
+  for (let i = 1; i <= p; i++) { const d = cl[i] - cl[i-1]; d > 0 ? g += d : l -= d; }
+  let ag = g / p, al = l / p;
+  o[p] = 100 - 100 / (1 + (al === 0 ? 1e9 : ag / al));
+  for (let i = p + 1; i < cl.length; i++) {
+    const d = cl[i] - cl[i-1];
+    ag = (ag * (p - 1) + Math.max(0,  d)) / p;
+    al = (al * (p - 1) + Math.max(0, -d)) / p;
+    o[i] = 100 - 100 / (1 + (al === 0 ? 1e9 : ag / al));
+  }
+  return o;
+}
+
+function calcMACD(cl, f = 12, s = 26, sig = 9) {
+  const ef = calcEMA(cl, f), es = calcEMA(cl, s);
+  const macd = cl.map((_, i) => ef[i] != null && es[i] != null ? ef[i] - es[i] : null);
+  const signal = Array(cl.length).fill(null);
+  const ks = 2 / (sig + 1);
+  const fi = macd.findIndex(v => v !== null);
+  if (fi === -1 || fi + sig > cl.length) return { macd, signal };
+  let se = null, cnt = 0;
+  for (let i = fi; i < cl.length; i++) {
+    if (macd[i] === null) continue;
+    cnt++;
+    if (cnt === sig) {
+      se = macd.slice(fi, fi + sig).reduce((a, b) => a + b, 0) / sig;
+      signal[i] = se;
+    } else if (cnt > sig && se !== null) {
+      se = macd[i] * ks + se * (1 - ks);
+      signal[i] = se;
+    }
+  }
+  return { macd, signal };
+}
+
+function calcATR(data, p = 14) {
+  const o = Array(data.length).fill(null);
+  let atr = null;
+  for (let i = 1; i < data.length; i++) {
+    const tr = Math.max(
+      data[i].high - data[i].low,
+      Math.abs(data[i].high - data[i-1].close),
+      Math.abs(data[i].low  - data[i-1].close)
+    );
+    atr = atr === null ? tr : (atr * (p - 1) + tr) / p;
+    if (i >= p) o[i] = atr;
+  }
+  return o;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// CALCULAR ENTRADA SUGERIDA
+// Devuelve: { entry, stop, sigType, sigRank, reason }
+// ═══════════════════════════════════════════════════════════════
+function suggestEntry(cl, hist) {
+  const n    = cl.length - 1;
+  const price = cl[n];
+  const bb   = calcBB(cl);
+  const rsi  = calcRSI(cl);
+  const macd = calcMACD(cl);
+  const atr  = calcATR(hist);
+  const s20  = calcSMA(cl, 20);
+  const s50  = calcSMA(cl, 50);
+  const s200 = calcSMA(cl, 200);
+
+  const pctB  = bb.pctB[n]    ?? 0.5;
+  const bLow  = bb.lower[n]   ?? price;
+  const bMid  = bb.mid[n]     ?? price;
+  const latRSI= rsi[n]         ?? 50;
+  const latATR= atr[n]         ?? price * 0.02;
+  const mL    = macd.macd[n];
+  const mS    = macd.signal[n];
+  const abS200= s200[n] && price > s200[n];
+  const abS50 = s50[n]  && price > s50[n];
+  const abS20 = s20[n]  && price > s20[n];
+
+  let entry = price, stop = price - latATR;
+  let sigType = 'wait', sigRank = 0, reason = '';
+
+  // ── Swing: BB mean reversion + tendencia alcista ──
+  if (abS200 && latRSI >= 25 && latRSI <= 65 && pctB < 0.40) {
+    if (pctB <= 0.15) {
+      // Precio ya EN banda inferior → entrada inmediata
+      entry = +price.toFixed(2);
+      sigRank = 3;
+      reason = `%B ${(pctB*100).toFixed(0)}% · RSI ${latRSI.toFixed(0)} · en BB inferior`;
+    } else if (pctB <= 0.30) {
+      // Cerca de banda inferior → entrada con ligero límite
+      entry = +Math.max(bLow, price - latATR * 0.3).toFixed(2);
+      sigRank = 2;
+      reason = `%B ${(pctB*100).toFixed(0)}% · RSI ${latRSI.toFixed(0)} · límite en −0.3 ATR`;
+    } else {
+      // Acercándose → esperar pullback a banda inferior
+      entry = +bLow.toFixed(2);
+      sigRank = 1;
+      reason = `%B ${(pctB*100).toFixed(0)}% · espera pullback a BB inferior`;
+    }
+    stop = +(entry - latATR).toFixed(2);
+    sigType = 'sw';
+  }
+
+  // ── Intradía: RSI sobrevendido + MACD cruce alcista ──
+  if (latRSI < 44 && mL != null && mS != null && mL > mS) {
+    const idEntry = +price.toFixed(2);
+    const idStop  = +(price - latATR * 0.7).toFixed(2);
+    const idRank  = pctB < 0.35 ? 3 : 2;
+    // Priorizar intradía si su rango es mayor, o combinar
+    if (idRank >= sigRank) {
+      entry = idEntry; stop = idStop;
+      sigType = sigType === 'sw' ? 'sw+id' : 'id';
+      sigRank = Math.max(sigRank, idRank);
+      reason = (reason ? reason + ' · ' : '') + `MACD↑ · RSI ${latRSI.toFixed(0)}`;
+    }
+  }
+
+  // BB Squeeze — alerta independiente
+  const bwVal = bb.bw[n] ?? 0.05;
+  if (bwVal < 0.05 && sigType === 'wait') {
+    sigType = 'squeeze'; sigRank = 1;
+    reason = `BB squeeze ${(bwVal*100).toFixed(1)}% — posible expansión`;
+    entry = +price.toFixed(2);
+    stop  = +(price - latATR).toFixed(2);
+  }
+
+  return { entry, stop, sigType, sigRank, reason,
+    meta: { pctB, rsi: latRSI, atr: latATR, abS20, abS50, abS200 } };
+}
+
+// ═══════════════════════════════════════════════════════════════
+// FMP API
+// ═══════════════════════════════════════════════════════════════
+const FMP = 'https://financialmodelingprep.com/api';
+
+async function apiScreen(f) {
+  const p = new URLSearchParams({
+    isActivelyTrading: 'true', isEtf: 'false',
+    country: 'US', limit: '200', apikey: S.apiKey,
+  });
+  if (f.sectors.length) p.set('sector', f.sectors.join(','));
+  if (f.exchanges.length) p.set('exchange', [...new Set(f.exchanges)].join(','));
+  if (f.capMin) p.set('marketCapMoreThan', String(f.capMin));
+  if (f.capMax) p.set('marketCapLowerThan', String(f.capMax));
+  if (f.priceMin) p.set('priceMoreThan', String(f.priceMin));
+  if (f.priceMax) p.set('priceLowerThan', String(f.priceMax));
+  if (f.volMin)   p.set('volumeMoreThan', String(f.volMin));
+  const r = await fetch(`${FMP}/v3/stock-screener?${p}`);
+  if (!r.ok) { const t = await r.text(); throw new Error(`API ${r.status}: ${t.slice(0,100)}`); }
+  return r.json();
+}
+
+async function apiHistory(sym) {
+  const r = await fetch(`${FMP}/v3/historical-price-full/${sym}?timeseries=200&apikey=${S.apiKey}`);
+  if (!r.ok) throw new Error(`Hist ${r.status}`);
+  const d = await r.json();
+  return (d.historical || []).reverse();
+}
+
+// ═══════════════════════════════════════════════════════════════
+// FILTROS
+// ═══════════════════════════════════════════════════════════════
+function getFilters() {
+  const chk = id => document.getElementById(id).checked;
+  const num = id => { const v = document.getElementById(id).value.trim(); return v ? +v : null; };
+  const exchanges = [];
+  if (chk('ex-nasdaq')) exchanges.push('NASDAQ');
+  if (chk('ex-nyse'))   exchanges.push('NYSE');
+  if (chk('ex-sp500'))  exchanges.push('NASDAQ', 'NYSE');
+  const sectors = [...document.querySelectorAll('#sector-list input:checked')].map(el => el.value);
+  const cL = chk('cap-large'), cM = chk('cap-mid'), cS = chk('cap-small');
+  let capMin = null, capMax = null;
+  if (cL && !cM && !cS) capMin = 10e9;
+  else if (!cL && cM && !cS) { capMin = 2e9; capMax = 10e9; }
+  else if (!cL && !cM && cS) capMax = 2e9;
+  else if (cL && cM && !cS) capMin = 2e9;
+  else if (!cL && cM && cS) capMax = 10e9;
+  return {
+    exchanges, sectors, capMin, capMax,
+    priceMin: num('price-min'), priceMax: num('price-max'),
+    volMin: num('vol-min'),
+    peMin: num('pe-min'), peMax: num('pe-max'), epsMin: num('eps-min'),
+    rsiMin: num('rsi-min'), rsiMax: num('rsi-max'),
+    bbMin: (() => { const v = num('bb-min'); return v != null ? v/100 : null; })(),
+    bbMax: (() => { const v = num('bb-max'); return v != null ? v/100 : null; })(),
+  };
+}
+
+function setMA(v) {
+  S.maFilter = v;
+  document.querySelectorAll('#ma-rg .rbtn').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+}
+
+// ═══════════════════════════════════════════════════════════════
+// BÚSQUEDA
+// ═══════════════════════════════════════════════════════════════
+async function runSearch() {
+  if (!S.apiKey) { alert('Primero guarda tu FMP API key.'); return; }
+  flash('Buscando en S&P 500 / NASDAQ / NYSE…');
+  progress(20);
+
+  const f = getFilters();
+  let data;
+  try {
+    data = await apiScreen(f);
+  } catch(e) {
+    flash('Error: ' + e.message);
+    progress(0); return;
+  }
+
+  // Filtros fundamentales client-side
+  if (f.peMin  != null) data = data.filter(s => s.pe  != null && s.pe  >= f.peMin);
+  if (f.peMax  != null) data = data.filter(s => s.pe  != null && s.pe  <= f.peMax);
+  if (f.epsMin != null) data = data.filter(s => s.eps != null && s.eps >= f.epsMin);
+
+  // Inicializar campos técnicos
+  data.forEach(s => {
+    s._entry = null; s._stop = null; s._sigType = null;
+    s._sigRank = 0; s._reason = ''; s._rsi = null; s._pctB = null; s._ma = null;
+  });
+  S.results  = data;
+  S.filtered = [...data];
+  progress(50);
+  renderTable();
+  flash(`${data.length} candidatos · calculando señales de entrada…`);
+
+  await enrichBatch(data.slice(0, 30), f);
+  progress(100);
+  setTimeout(() => progress(0), 900);
+}
+
+async function enrichBatch(stocks, f) {
+  const tot = stocks.length;
+  let done = 0;
+  for (const s of stocks) {
+    try {
+      const hist = await apiHistory(s.symbol);
+      if (hist.length < 30) { done++; continue; }
+      const cl  = hist.map(d => d.close);
+      const res = suggestEntry(cl, hist);
+
+      s._entry   = res.entry;
+      s._stop    = res.stop;
+      s._sigType = res.sigType;
+      s._sigRank = res.sigRank;
+      s._reason  = res.reason;
+      s._rsi     = res.meta.rsi;
+      s._pctB    = res.meta.pctB;
+      s._atr     = res.meta.atr;
+      const { abS20, abS50, abS200 } = res.meta;
+      s._ma = abS20 && abS50 && abS200 ? 'bull' : !abS20 && !abS50 && !abS200 ? 'bear' : 'mid';
+    } catch (_) {}
+
+    done++;
+    document.getElementById('enrich-lbl').textContent = `Analizando: ${done}/${tot}`;
+    applyTechFilters(f);
+    renderTable();
+  }
+  document.getElementById('enrich-lbl').textContent = `✓ ${done}/${tot} analizadas`;
+  document.getElementById('copy-btn').style.display = S.filtered.length ? '' : 'none';
+}
+
+function applyTechFilters(f) {
+  const fil = f || getFilters();
+  let d = [...S.results];
+  if (fil.rsiMin != null) d = d.filter(s => s._rsi == null || s._rsi >= fil.rsiMin);
+  if (fil.rsiMax != null) d = d.filter(s => s._rsi == null || s._rsi <= fil.rsiMax);
+  if (fil.bbMin  != null) d = d.filter(s => s._pctB == null || s._pctB >= fil.bbMin);
+  if (fil.bbMax  != null) d = d.filter(s => s._pctB == null || s._pctB <= fil.bbMax);
+  if (S.maFilter === 'bull') d = d.filter(s => !s._ma || s._ma === 'bull');
+  if (S.maFilter === 'bear') d = d.filter(s => !s._ma || s._ma === 'bear');
+  const wSw = document.getElementById('sig-sw').checked;
+  const wId = document.getElementById('sig-id').checked;
+  if (!wSw || !wId) d = d.filter(s => {
+    if (!s._sigType || s._sigType === 'wait') return true;
+    if (wSw && (s._sigType === 'sw' || s._sigType === 'sw+id')) return true;
+    if (wId && (s._sigType === 'id' || s._sigType === 'sw+id')) return true;
+    return false;
+  });
+  // Quitar las que no tienen señal si ya tenemos suficientes con señal
+  const withSig = d.filter(s => s._sigRank > 0);
+  S.filtered = withSig.length ? withSig : d;
+}
+
+function clearSearch() {
+  S.results = []; S.filtered = [];
+  document.getElementById('res-n').textContent = '0';
+  document.getElementById('main-tbl').style.display = 'none';
+  document.getElementById('empty').style.display = '';
+  document.getElementById('empty').innerHTML =
+    '<div class="ico">📊</div><p>Configura los filtros y pulsa <strong>Buscar acciones</strong>.</p>';
+  document.getElementById('enrich-lbl').textContent = '';
+  document.getElementById('copy-btn').style.display = 'none';
+  flash(''); progress(0);
+}
+
+function newSearch() {
+  clearSearch();
+  document.querySelectorAll('#sector-list input').forEach(el => el.checked = false);
+  document.querySelector('#sector-list input[value="Technology"]').checked = true;
+  document.getElementById('cap-large').checked = true;
+  document.getElementById('cap-mid').checked = false;
+  document.getElementById('cap-small').checked = false;
+  ['pe-min','pe-max','eps-min','price-min','price-max','vol-min','rsi-min','rsi-max','bb-min','bb-max']
+    .forEach(id => document.getElementById(id).value = '');
+  document.getElementById('sig-sw').checked = true;
+  document.getElementById('sig-id').checked = true;
+  setMA('any');
+  flash('Filtros reiniciados ✓');
+  setTimeout(() => flash(''), 1800);
+}
+
+// ═══════════════════════════════════════════════════════════════
+// TABLA
+// ═══════════════════════════════════════════════════════════════
+function sort(col) {
+  if (S.sortCol === col) S.sortDir *= -1;
+  else { S.sortCol = col; S.sortDir = -1; }
+  renderTable();
+}
+
+const SIG_LABEL = {
+  'sw':     ['chip-sw', 'Swing'],
+  'id':     ['chip-id', 'Intradía'],
+  'sw+id':  ['chip-sw', 'Swing + Intradía'],
+  'squeeze':['chip-id', 'BB Squeeze'],
+  'wait':   ['chip-w',  'Esperar'],
+  null:     ['chip-w',  '—'],
+};
+
+function renderTable() {
+  const tbody = document.getElementById('tbody');
+  const tbl   = document.getElementById('main-tbl');
+  const empty = document.getElementById('empty');
+  const data  = S.filtered;
+
+  document.getElementById('res-n').textContent = data.length;
+
+  if (!data.length) {
+    tbl.style.display = 'none';
+    empty.style.display = '';
+    empty.innerHTML = '<div class="ico">🔍</div><p>Sin resultados con los filtros actuales.<br><span style="font-size:11px">Ajusta los criterios o pulsa <strong>Nueva búsqueda</strong>.</span></p>';
+    return;
+  }
+
+  tbl.style.display = '';
+  empty.style.display = 'none';
+
+  // Ordenar
+  const col = S.sortCol, dir = S.sortDir;
+  const sorted = [...data].sort((a, b) => {
+    const av = a[col] ?? (dir > 0 ? Infinity : -Infinity);
+    const bv = b[col] ?? (dir > 0 ? Infinity : -Infinity);
+    return typeof av === 'string' ? av.localeCompare(bv) * dir : (av - bv) * dir;
+  });
+
+  // Marcar headers
+  document.querySelectorAll('#main-tbl th').forEach(th => {
+    th.classList.remove('sorted');
+    const si = th.querySelector('.si');
+    if (si) si.textContent = '↕';
+  });
+
+  tbody.innerHTML = sorted.map(s => {
+    const [chipCls, chipLabel] = SIG_LABEL[s._sigType] || SIG_LABEL[null];
+    const hasEntry = s._entry != null;
+    const entryHtml = hasEntry
+      ? `<span class="entry-cell">$${s._entry.toFixed(2)}</span>`
+      : `<span style="color:var(--muted);font-size:11px">calculando…</span>`;
+    const stopHtml = hasEntry
+      ? `<span class="stop-cell">$${s._stop.toFixed(2)}</span>`
+      : '—';
+
+    // Contexto técnico — solo números clave
+    const rsiTxt = s._rsi != null
+      ? `RSI <span style="color:${s._rsi<30?'var(--green)':s._rsi>70?'var(--red)':'var(--text)'}">${s._rsi.toFixed(0)}</span>`
+      : '';
+    const bbTxt = s._pctB != null
+      ? `%B <span style="color:${s._pctB<0.3?'var(--green)':s._pctB>0.8?'var(--red)':'var(--text)'}">${(s._pctB*100).toFixed(0)}%</span>`
+      : '';
+    const maTxt = s._ma === 'bull' ? '<span style="color:var(--green)">▲ MA</span>'
+                : s._ma === 'bear' ? '<span style="color:var(--red)">▼ MA</span>'
+                : s._ma === 'mid'  ? '<span style="color:var(--yellow)">~ MA</span>' : '';
+    const contextLine = [rsiTxt, bbTxt, maTxt].filter(Boolean).join(' · ');
+    const reasonLine = s._reason
+      ? `<br><span style="color:var(--muted);font-size:10px">${s._reason}</span>` : '';
+
+    return `<tr>
+      <td><span class="sym-cell">${s.symbol}</span></td>
+      <td><span class="price-cell">$${s.price != null ? s.price.toFixed(2) : '—'}</span></td>
+      <td>${entryHtml}</td>
+      <td>${stopHtml}</td>
+      <td><span class="chip ${chipCls}">${chipLabel}</span></td>
+      <td><div class="meta-cell">${contextLine}${reasonLine}</div></td>
+    </tr>`;
+  }).join('');
+}
+
+// ═══════════════════════════════════════════════════════════════
+// COPIAR TICKERS
+// ═══════════════════════════════════════════════════════════════
+function copyTickers() {
+  const syms = S.filtered.map(s => s.symbol).join(', ');
+  navigator.clipboard.writeText(syms).then(() => {
+    const toast = document.getElementById('copy-toast');
+    toast.classList.add('show');
+    setTimeout(() => toast.classList.remove('show'), 2200);
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════
+// UTILS
+// ═══════════════════════════════════════════════════════════════
+function flash(msg) { document.getElementById('status-msg').textContent = msg; }
+function progress(pct) { document.getElementById('prog').style.width = pct + '%'; }
+</script>
+</body>
+</html>
