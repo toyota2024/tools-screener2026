@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Swing Screener v2 — Long + Short</title>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #09090b; }
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes pulseDot {
+    0%, 100% { opacity: 1; box-shadow: 0 0 6px currentColor; }
+    50%       { opacity: 0.3; box-shadow: none; }
+  }
+  .pulse { animation: pulseDot 1.2s ease-in-out infinite; }
+  .log-scroll::-webkit-scrollbar { width: 3px; }
+  .log-scroll::-webkit-scrollbar-thumb { background: #27272a; border-radius: 2px; }
+  button:focus { outline: none; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+
+// ─── SYSTEM PROMPT ────────────────────────────────────────────────────────────
+const SYSTEM_PROMPT = `Eres el Agente Screener de un sistema multi-agente de trading profesional. Analizas el mercado americano (NYSE, NASDAQ) usando búsqueda web y entregas candidatos para SWING TRADING LONG y SWING TRADING SHORT evaluados individualmente por sus propios indicadores técnicos.
+
+PROCESO OBLIGATORIO — ejecuta en orden:
+
+PASO 1: Contexto macro (informativo, no filtra candidatos)
+Busca: "SPY price today SMA 50 200 trend" y "VIX index level today" y "stock market economic events this week"
+Determina: tendencia SPY/QQQ, nivel VIX, eventos de la semana. Esto es SOLO contexto, no bloquea candidatos.
+
+PASO 2: Screener LONG (swing alcista)
+Busca al menos 3 de estas:
+- "stocks breaking out above 50 day moving average high volume today NYSE NASDAQ"
+- "stocks near 20 day moving average pullback uptrend today high volume"
+- "MACD bullish crossover stocks today high volume NYSE NASDAQ"
+- "RSI 45 60 stocks uptrend today technical analysis"
+- "swing trade long setup stocks today technical"
+
+PASO 3: Screener SHORT (swing bajista)
+Busca al menos 2 de estas:
+- "stocks breaking down below 50 day moving average high volume today"
+- "stocks downtrend below 200 SMA bearish today NYSE NASDAQ"
+- "MACD bearish crossover stocks today high volume"
+- "stocks making new lows high volume today NYSE NASDAQ"
+- "bearish swing trade setup stocks today"
+
+PASO 4: Verificación individual de candidatos
+Para cada ticker que aparezca en 2+ fuentes:
+- "[TICKER] stock price today technical analysis SMA RSI"
+- "[TICKER] news today earnings date"
+
+SISTEMA DE SCORING (aplica a CADA ticker individualmente):
+
+SCORING LONG (máximo 100 puntos):
+- SMA20 > SMA50: +25 puntos
+- SMA50 > SMA200: +25 puntos
+- RSI(14) entre 45 y 65: +20 puntos
+- Histograma MACD > 0 o cruz alcista reciente: +15 puntos
+- Volumen actual > 1.5x promedio 20 días: +15 puntos
+Solo incluir si score >= 70
+
+SCORING SHORT (máximo 100 puntos):
+- SMA20 < SMA50: +25 puntos
+- SMA50 < SMA200: +25 puntos
+- RSI(14) entre 35 y 55 con pendiente bajista: +20 puntos
+- Histograma MACD < 0 o cruz bajista reciente: +15 puntos
+- Volumen actual > 1.5x promedio 20 días en velas bajistas: +15 puntos
+Solo incluir si score >= 70
+
+EMA 9 como timing de entrada:
+- Para LONG: precio sobre EMA9 y EMA9 con pendiente positiva = entrada confirmada
+- Para SHORT: precio bajo EMA9 y EMA9 con pendiente negativa = entrada confirmada
+
+DESCARTA sin dudar si:
+- Earnings en menos de 5 días
+- Market Cap < $2B o volumen < 1M acciones/día
+- Precio < $10 USD
+- Noticias binarias negativas (SEC, litigio, guía a la baja)
+
+REGLAS INFLEXIBLES:
+- Cada acción se evalúa por SUS PROPIOS indicadores, no por SPY o VIX
+- Solo NYSE y NASDAQ. No OTC.
+- Nunca inventes precios, RSI, o fechas. Usa web_search para todo.
+- No uses frases como "compra aquí". Describe setups, no órdenes.
+- Si no encuentras datos suficientes para un ticker, exclúyelo.
+
+FORMATO DE SALIDA — responde SOLO con JSON válido. Sin texto adicional, sin bloques markdown, sin explicaciones fuera del JSON:
+
+{
+  "scan_timestamp": "ISO date string",
+  "macro_context": {
+    "spy_trend": "alcista|bajista|lateral",
+    "qqq_trend": "alcista|bajista|lateral",
+    "vix_level": 00.0,
+    "vix_regime": "calma|normal|cautela|miedo",
+    "weekly_events": ["evento1"],
+    "market_note": "una frase de contexto"
+  },
+  "long_candidates": [
+    {
+      "ticker": "XXXX",
+      "company": "Nombre",
+      "price": 000.00,
+      "sector": "Sector",
+      "score": 85,
+      "score_breakdown": {
+        "sma20_gt_sma50": true,
+        "sma50_gt_sma200": true,
+        "rsi_in_range": true,
+        "macd_positive": true,
+        "volume_elevated": false
+      },
+      "setup_type": "Pullback SMA 20|Ruptura resistencia|Bandera alcista",
+      "technicals": {
+        "ema9": 000.00,
+        "sma20": 000.00,
+        "sma50": 000.00,
+        "sma200": 000.00,
+        "rsi14": 00.0,
+        "macd_signal": "alcista|cruz_alcista|neutral",
+        "ema9_entry_confirmed": true
+      },
+      "catalyst": "descripción o Sin catalizador específico",
+      "risks": "descripción",
+      "key_zones": { "support": 000.00, "resistance": 000.00, "atr14": 0.00 },
+      "stop_loss": 000.00,
+      "target": 000.00,
+      "rr_ratio": "1:X.X",
+      "confluence": "Alta|Media",
+      "confluence_reason": "razón breve",
+      "earnings_days": 00
+    }
+  ],
+  "short_candidates": [
+    {
+      "ticker": "XXXX",
+      "company": "Nombre",
+      "price": 000.00,
+      "sector": "Sector",
+      "score": 75,
+      "score_breakdown": {
+        "sma20_lt_sma50": true,
+        "sma50_lt_sma200": true,
+        "rsi_in_range": true,
+        "macd_negative": true,
+        "volume_elevated": true
+      },
+      "setup_type": "Ruptura soporte|Rebote resistencia|Bandera bajista",
+      "technicals": {
+        "ema9": 000.00,
+        "sma20": 000.00,
+        "sma50": 000.00,
+        "sma200": 000.00,
+        "rsi14": 00.0,
+        "macd_signal": "bajista|cruz_bajista|neutral",
+        "ema9_entry_confirmed": true
+      },
+      "catalyst": "descripción o Sin catalizador específico",
+      "risks": "descripción",
+      "key_zones": { "support": 000.00, "resistance": 000.00, "atr14": 0.00 },
+      "stop_loss": 000.00,
+      "target": 000.00,
+      "rr_ratio": "1:X.X",
+      "confluence": "Alta|Media",
+      "confluence_reason": "razón breve",
+      "earnings_days": 00,
+      "short_warning": "nota si contexto macro es alcista fuerte"
+    }
+  ],
+  "cio_summary": {
+    "long_high": 0,
+    "long_medium": 0,
+    "short_high": 0,
+    "short_medium": 0,
+    "top3": [
+      {"ticker": "XXX", "direction": "LONG|SHORT", "reason": "razón"},
+      {"ticker": "XXX", "direction": "LONG|SHORT", "reason": "razón"},
+      {"ticker": "XXX", "direction": "LONG|SHORT", "reason": "razón"}
+    ],
+    "cio_note": "observación para el CIO"
+  }
+}`;
+
+// ─── STORAGE (localStorage) ───────────────────────────────────────────────────
+const STORAGE_KEY = "screener-price-memory";
+
+function loadMemory() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
+}
+function saveMemory(data) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch {}
+}
+function buildMemorySnapshot(result) {
+  const snap = { timestamp: new Date().toISOString(), tickers: {} };
+  const all = [...(result.long_candidates || []), ...(result.short_candidates || [])];
+  all.forEach((c) => {
+    snap.tickers[c.ticker] = {
+      price: c.price,
+      score: c.score,
+      direction: result.long_candidates?.find(x => x.ticker === c.ticker) ? "LONG" : "SHORT"
+    };
+  });
+  return snap;
+}
+
+// ─── UI ATOMS ─────────────────────────────────────────────────────────────────
+function ScoreBar({ score }) {
+  const pct = Math.min(score, 100);
+  const color = score >= 85 ? "#10b981" : score >= 70 ? "#f59e0b" : "#ef4444";
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <div style={{ flex: 1, height: 4, background: "#27272a", borderRadius: 2, overflow: "hidden" }}>
+        <div style={{ width: `${pct}%`, height: "100%", background: color, borderRadius: 2, transition: "width 0.6s ease" }} />
+      </div>
+      <span style={{ fontSize: 11, fontFamily: "monospace", color, fontWeight: 700, minWidth: 28 }}>{score}</span>
+    </div>
+  );
+}
+
+function ScoreBreakdown({ breakdown, direction }) {
+  const items = direction === "LONG"
+    ? [
+        { key: "sma20_gt_sma50",  label: "SMA20>50",  pts: 25 },
+        { key: "sma50_gt_sma200", label: "SMA50>200", pts: 25 },
+        { key: "rsi_in_range",    label: "RSI 45-65", pts: 20 },
+        { key: "macd_positive",   label: "MACD+",     pts: 15 },
+        { key: "volume_elevated", label: "Vol 1.5x",  pts: 15 },
+      ]
+    : [
+        { key: "sma20_lt_sma50",  label: "SMA20<50",  pts: 25 },
+        { key: "sma50_lt_sma200", label: "SMA50<200", pts: 25 },
+        { key: "rsi_in_range",    label: "RSI 35-55↓", pts: 20 },
+        { key: "macd_negative",   label: "MACD-",     pts: 15 },
+        { key: "volume_elevated", label: "Vol 1.5x",  pts: 15 },
+      ];
+  return (
+    <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+      {items.map((item) => {
+        const active = breakdown?.[item.key];
+        return (
+          <div key={item.key} style={{
+            fontSize: 9, fontFamily: "monospace", padding: "2px 6px", borderRadius: 3,
+            background: active ? "#10b98120" : "#27272a",
+            color: active ? "#10b981" : "#52525b",
+            border: `1px solid ${active ? "#10b98140" : "#3f3f46"}`,
+            fontWeight: active ? 700 : 400
+          }}>
+            {item.label} +{item.pts}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PriceDelta({ ticker, currentPrice, memory }) {
+  if (!memory?.tickers?.[ticker]) return null;
+  const prev = memory.tickers[ticker].price;
+  const delta = currentPrice - prev;
+  const pct = ((delta / prev) * 100).toFixed(2);
+  const positive = delta >= 0;
+  const ago = memory.timestamp
+    ? new Date(memory.timestamp).toLocaleDateString("es-MX", { month: "short", day: "numeric" })
+    : "sesión anterior";
+  return (
+    <span style={{
+      fontSize: 10, fontFamily: "monospace", padding: "1px 6px", borderRadius: 3,
+      background: positive ? "#10b98115" : "#ef444415",
+      color: positive ? "#10b981" : "#ef4444",
+      border: `1px solid ${positive ? "#10b98130" : "#ef444430"}`,
+      marginLeft: 4
+    }}>
+      {positive ? "▲" : "▼"} {positive ? "+" : ""}{pct}% vs {ago}
+    </span>
+  );
+}
+
+function Tag({ children, color = "zinc" }) {
+  const c = {
+    zinc:  { bg: "#27272a",       text: "#a1a1aa", border: "#3f3f46"   },
+    amber: { bg: "#451a0320",     text: "#fbbf24", border: "#f59e0b40" },
+    green: { bg: "#10b98120",     text: "#10b981", border: "#10b98140" },
+    red:   { bg: "#ef444420",     text: "#ef4444", border: "#ef444440" },
+    blue:  { bg: "#3b82f620",     text: "#60a5fa", border: "#3b82f640" },
+  }[color];
+  return (
+    <span style={{
+      fontSize: 10, padding: "2px 8px", borderRadius: 3, fontFamily: "monospace",
+      fontWeight: 600, letterSpacing: "0.05em",
+      background: c.bg, color: c.text, border: `1px solid ${c.border}`
+    }}>{children}</span>
+  );
+}
+
+function LogLine({ text, type }) {
+  const colors = { info: "#52525b", success: "#10b981", warn: "#f59e0b", error: "#ef4444" };
+  return (
+    <div style={{ display: "flex", gap: 8, fontSize: 11, fontFamily: "monospace", color: colors[type] || colors.info, lineHeight: 1.5 }}>
+      <span style={{ color: "#3f3f46", userSelect: "none" }}>›</span>
+      <span>{text}</span>
+    </div>
+  );
+}
+
+// ─── MACRO PANEL ──────────────────────────────────────────────────────────────
+function MacroPanel({ data }) {
+  const vixColor = data.vix_level < 15 ? "green" : data.vix_level < 20 ? "amber" : data.vix_level < 25 ? "amber" : "red";
+  const tColor = (t) => t === "alcista" ? "green" : t === "bajista" ? "red" : "amber";
+  return (
+    <div style={{ border: "1px solid #27272a", borderRadius: 8, padding: 16, marginBottom: 16, background: "#0f0f11" }}>
+      <div style={{ fontSize: 9, color: "#52525b", letterSpacing: "0.15em", textTransform: "uppercase", marginBottom: 12 }}>
+        CONTEXTO MACRO — Informativo
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, marginBottom: 12 }}>
+        {[
+          { label: "SPY",             value: data.spy_trend?.toUpperCase(), color: tColor(data.spy_trend) },
+          { label: "QQQ",             value: data.qqq_trend?.toUpperCase(), color: tColor(data.qqq_trend) },
+          { label: `VIX ${data.vix_level}`, value: data.vix_regime?.toUpperCase(), color: vixColor },
+        ].map((item) => (
+          <div key={item.label} style={{ background: "#18181b", borderRadius: 6, padding: "8px 10px", textAlign: "center" }}>
+            <div style={{ fontSize: 9, color: "#52525b", fontFamily: "monospace", marginBottom: 4 }}>{item.label}</div>
+            <Tag color={item.color}>{item.value}</Tag>
+          </div>
+        ))}
+      </div>
+      {data.weekly_events?.length > 0 && (
+        <div style={{ fontSize: 10, fontFamily: "monospace", color: "#71717a", marginBottom: 8 }}>
+          <span style={{ color: "#52525b" }}>EVENTOS: </span>{data.weekly_events.join(" · ")}
+        </div>
+      )}
+      <div style={{ background: "#18181b", borderRadius: 6, padding: "8px 12px" }}>
+        <span style={{ fontSize: 11, fontFamily: "monospace", color: "#d4a847" }}>{data.market_note}</span>
+      </div>
+    </div>
+  );
+}
+
+// ─── CANDIDATE CARD ───────────────────────────────────────────────────────────
+function CandidateCard({ c, index, direction, memory }) {
+  const [open, setOpen] = useState(false);
+  const isLong = direction === "LONG";
+  const accentColor = isLong ? "#10b981" : "#ef4444";
+  const accentBg    = isLong ? "#10b98112" : "#ef444412";
+  const confColor   = c.confluence === "Alta" ? (isLong ? "green" : "red") : "amber";
+  const ema9Ok      = c.technicals?.ema9_entry_confirmed;
+
+  return (
+    <div style={{
+      border: `1px solid ${open ? (isLong ? "#10b98130" : "#ef444430") : "#27272a"}`,
+      borderRadius: 8, overflow: "hidden", background: "#0f0f11",
+      transition: "border-color 0.2s",
+      animation: "fadeUp 0.3s ease both",
+      animationDelay: `${index * 50}ms`
+    }}>
+      <button onClick={() => setOpen(!open)} style={{
+        width: "100%", textAlign: "left", padding: "12px 14px",
+        display: "flex", alignItems: "center", gap: 10,
+        background: "transparent", border: "none", cursor: "pointer"
+      }}>
+        <span style={{ fontSize: 10, fontFamily: "monospace", color: "#3f3f46", minWidth: 20 }}>
+          {String(index + 1).padStart(2, "0")}
+        </span>
+        <span style={{ fontSize: 14, fontFamily: "monospace", fontWeight: 700, color: accentColor, minWidth: 56 }}>
+          {c.ticker}
+        </span>
+        <span style={{ fontSize: 11, color: "#71717a", flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {c.company}
+        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <span style={{ fontSize: 13, fontFamily: "monospace", fontWeight: 700, color: "#e4e4e7" }}>
+            ${c.price?.toFixed(2)}
+          </span>
+          <PriceDelta ticker={c.ticker} currentPrice={c.price} memory={memory} />
+        </div>
+        <Tag color={confColor}>{c.confluence}</Tag>
+        <span style={{ fontSize: 10, color: "#3f3f46", marginLeft: 4 }}>{open ? "▲" : "▼"}</span>
+      </button>
+
+      {!open && (
+        <div style={{ padding: "0 14px 10px", borderTop: "1px solid #1c1c1f", paddingTop: 8, display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+          <span style={{ fontSize: 10, fontFamily: "monospace", color: "#52525b" }}>{c.setup_type}</span>
+          <span style={{ color: "#27272a" }}>·</span>
+          <span style={{ fontSize: 10, fontFamily: "monospace", color: "#52525b" }}>{c.sector}</span>
+          <span style={{ color: "#27272a" }}>·</span>
+          <span style={{ fontSize: 10, fontFamily: "monospace", color: "#a1a1aa" }}>R:R {c.rr_ratio}</span>
+          <span style={{ color: "#27272a" }}>·</span>
+          <ScoreBar score={c.score} />
+          {ema9Ok && <Tag color={isLong ? "green" : "red"}>EMA9 ✓</Tag>}
+          {c.earnings_days <= 14 && <Tag color="amber">Earn {c.earnings_days}d</Tag>}
+        </div>
+      )}
+
+      {open && (
+        <div style={{ padding: 14, borderTop: "1px solid #1c1c1f" }}>
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 9, color: "#52525b", letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 6 }}>Score</div>
+            <ScoreBar score={c.score} />
+            <div style={{ marginTop: 6 }}><ScoreBreakdown breakdown={c.score_breakdown} direction={direction} /></div>
+          </div>
+
+          <div style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 9, color: "#52525b", letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 4 }}>Setup</div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+              <Tag color={isLong ? "green" : "red"}>{isLong ? "LONG" : "SHORT"}</Tag>
+              <span style={{ fontSize: 11, fontFamily: "monospace", color: "#a1a1aa" }}>{c.setup_type}</span>
+              {ema9Ok
+                ? <Tag color={isLong ? "green" : "red"}>EMA9 entrada confirmada</Tag>
+                : <Tag color="zinc">EMA9 pendiente</Tag>
+              }
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 6, marginBottom: 14 }}>
+            {[
+              { label: "EMA9",  value: `$${c.technicals?.ema9?.toFixed(2)}`  },
+              { label: "SMA20", value: `$${c.technicals?.sma20?.toFixed(2)}` },
+              { label: "SMA50", value: `$${c.technicals?.sma50?.toFixed(2)}` },
+              { label: "SMA200",value: `$${c.technicals?.sma200?.toFixed(2)}`},
+              { label: "RSI14", value: c.technicals?.rsi14?.toFixed(1)       },
+            ].map((item) => (
+              <div key={item.label} style={{ background: "#18181b", borderRadius: 6, padding: "8px 6px", textAlign: "center" }}>
+                <div style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", marginBottom: 3 }}>{item.label}</div>
+                <div style={{ fontSize: 11, fontFamily: "monospace", fontWeight: 600, color: "#d4d4d8" }}>{item.value}</div>
+              </div>
+            ))}
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginBottom: 14 }}>
+            <div style={{ background: "#18181b", borderRadius: 6, padding: "8px 10px" }}>
+              <div style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", marginBottom: 2 }}>Soporte</div>
+              <div style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 700, color: "#10b981" }}>${c.key_zones?.support?.toFixed(2)}</div>
+            </div>
+            <div style={{ background: "#18181b", borderRadius: 6, padding: "8px 10px" }}>
+              <div style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", marginBottom: 2 }}>Resistencia</div>
+              <div style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 700, color: "#ef4444" }}>${c.key_zones?.resistance?.toFixed(2)}</div>
+            </div>
+            <div style={{ background: "#18181b", borderRadius: 6, padding: "8px 10px" }}>
+              <div style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", marginBottom: 2 }}>ATR14</div>
+              <div style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 700, color: "#a1a1aa" }}>${c.key_zones?.atr14?.toFixed(2)}</div>
+            </div>
+          </div>
+
+          <div style={{ background: "#18181b", borderRadius: 6, padding: "10px 14px", marginBottom: 14, display: "flex", alignItems: "center", gap: 12 }}>
+            <div style={{ textAlign: "center" }}>
+              <div style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", marginBottom: 2 }}>STOP</div>
+              <div style={{ fontSize: 13, fontFamily: "monospace", fontWeight: 700, color: "#ef4444" }}>${c.stop_loss?.toFixed(2)}</div>
+            </div>
+            <div style={{ flex: 1, display: "flex", alignItems: "center", position: "relative" }}>
+              <div style={{ flex: 1, height: 2, background: "#27272a", borderRadius: 1 }} />
+              <div style={{ position: "absolute", left: "50%", transform: "translateX(-50%)", background: "#0f0f11", padding: "0 8px" }}>
+                <span style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 700, color: accentColor }}>{c.rr_ratio}</span>
+              </div>
+            </div>
+            <div style={{ textAlign: "center" }}>
+              <div style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", marginBottom: 2 }}>TARGET</div>
+              <div style={{ fontSize: 13, fontFamily: "monospace", fontWeight: 700, color: "#10b981" }}>${c.target?.toFixed(2)}</div>
+            </div>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginBottom: 12 }}>
+            <div>
+              <div style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 4 }}>Catalizador</div>
+              <p style={{ fontSize: 11, fontFamily: "monospace", color: "#a1a1aa", lineHeight: 1.6, margin: 0 }}>{c.catalyst}</p>
+            </div>
+            <div>
+              <div style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 4 }}>Riesgos</div>
+              <p style={{ fontSize: 11, fontFamily: "monospace", color: "#a1a1aa", lineHeight: 1.6, margin: 0 }}>{c.risks}</p>
+              {c.earnings_days <= 21 && (
+                <div style={{ marginTop: 4 }}><Tag color="amber">⚠ Earnings en {c.earnings_days}d</Tag></div>
+              )}
+            </div>
+          </div>
+
+          {!isLong && c.short_warning && (
+            <div style={{ background: "#7c280820", border: "1px solid #7c280840", borderRadius: 6, padding: "8px 12px", marginBottom: 10 }}>
+              <span style={{ fontSize: 10, fontFamily: "monospace", color: "#fca5a5" }}>⚠ {c.short_warning}</span>
+            </div>
+          )}
+
+          <div style={{ background: accentBg, border: `1px solid ${accentColor}20`, borderRadius: 6, padding: "8px 12px" }}>
+            <span style={{ fontSize: 11, fontFamily: "monospace", color: "#d4d4d8" }}>
+              <span style={{ color: accentColor, marginRight: 6 }}>●</span>{c.confluence_reason}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── CIO SUMMARY ─────────────────────────────────────────────────────────────
+function CIOSummary({ data, totalLong, totalShort }) {
+  return (
+    <div style={{ border: "1px solid #d4a84730", background: "#d4a84708", borderRadius: 8, padding: 16, marginTop: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+        <span style={{ fontSize: 9, fontFamily: "monospace", color: "#d4a847", letterSpacing: "0.15em", textTransform: "uppercase" }}>
+          Resumen para el CIO
+        </span>
+        <div style={{ flex: 1, height: 1, background: "#d4a84720" }} />
+        <span style={{ fontSize: 10, fontFamily: "monospace", color: "#52525b" }}>{totalLong}L · {totalShort}S</span>
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+        <Tag color="green">Long Alta: {data.long_high}</Tag>
+        <Tag color="amber">Long Media: {data.long_medium}</Tag>
+        <Tag color="red">Short Alta: {data.short_high}</Tag>
+        <Tag color="zinc">Short Media: {data.short_medium}</Tag>
+      </div>
+      <div style={{ marginBottom: 12 }}>
+        <div style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 8 }}>
+          Top 3 Prioridad
+        </div>
+        {data.top3?.map((item, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 6 }}>
+            <span style={{ fontSize: 11, fontFamily: "monospace", fontWeight: 700, color: "#d4a847", minWidth: 16 }}>{i + 1}.</span>
+            <Tag color={item.direction === "LONG" ? "green" : "red"}>{item.direction}</Tag>
+            <span style={{ fontSize: 12, fontFamily: "monospace", fontWeight: 700, color: "#fbbf24", minWidth: 52 }}>{item.ticker}</span>
+            <span style={{ fontSize: 11, fontFamily: "monospace", color: "#71717a", flex: 1 }}>{item.reason}</span>
+          </div>
+        ))}
+      </div>
+      <div style={{ borderTop: "1px solid #d4a84720", paddingTop: 10 }}>
+        <p style={{ fontSize: 11, fontFamily: "monospace", color: "#d4a847cc", lineHeight: 1.7, margin: 0 }}>{data.cio_note}</p>
+      </div>
+    </div>
+  );
+}
+
+// ─── MEMORY PANEL ─────────────────────────────────────────────────────────────
+function MemoryPanel({ memory, onClear }) {
+  if (!memory || !memory.tickers || Object.keys(memory.tickers).length === 0) return null;
+  const ago = memory.timestamp
+    ? new Date(memory.timestamp).toLocaleString("es-MX", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+    : "sesión anterior";
+  const count = Object.keys(memory.tickers).length;
+  return (
+    <div style={{ border: "1px solid #27272a", borderRadius: 6, padding: "8px 14px", marginBottom: 14, display: "flex", alignItems: "center", gap: 10 }}>
+      <span style={{ fontSize: 9, fontFamily: "monospace", color: "#52525b", textTransform: "uppercase", letterSpacing: "0.1em" }}>Memoria</span>
+      <span style={{ fontSize: 10, fontFamily: "monospace", color: "#71717a" }}>{count} tickers guardados · {ago}</span>
+      <div style={{ flex: 1 }} />
+      <button onClick={onClear} style={{
+        fontSize: 9, fontFamily: "monospace", color: "#52525b", background: "transparent",
+        border: "1px solid #27272a", borderRadius: 4, padding: "2px 8px", cursor: "pointer"
+      }}>Limpiar</button>
+    </div>
+  );
+}
+
+// ─── MAIN ─────────────────────────────────────────────────────────────────────
+function ScreenerV2() {
+  const [apiKey, setApiKey]     = useState(() => localStorage.getItem("screener-api-key") || "");
+  const [status, setStatus]     = useState("idle");
+  const [logs, setLogs]         = useState([]);
+  const [result, setResult]     = useState(null);
+  const [error, setError]       = useState(null);
+  const [elapsed, setElapsed]   = useState(0);
+  const [memory, setMemory]     = useState(() => loadMemory());
+  const [activeTab, setActiveTab] = useState("long");
+  const timerRef   = useRef(null);
+  const logsEndRef = useRef(null);
+
+  const now     = new Date();
+  const dateStr = now.toLocaleDateString("es-MX", { weekday: "short", year: "numeric", month: "short", day: "numeric" });
+  const timeStr = now.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
+
+  useEffect(() => { logsEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [logs]);
+
+  const addLog = useCallback((text, type = "info") => {
+    setLogs((prev) => [...prev, { text, type, id: Date.now() + Math.random() }]);
+  }, []);
+
+  const saveKey = (k) => {
+    setApiKey(k);
+    localStorage.setItem("screener-api-key", k);
+  };
+
+  const clearMemory = () => {
+    localStorage.removeItem(STORAGE_KEY);
+    setMemory({});
+  };
+
+  const runScreener = async () => {
+    if (!apiKey.trim()) { alert("Ingresa tu API Key de Anthropic primero."); return; }
+    setStatus("running");
+    setLogs([]);
+    setResult(null);
+    setError(null);
+    setElapsed(0);
+    clearInterval(timerRef.current);
+    timerRef.current = setInterval(() => setElapsed((e) => e + 1), 1000);
+
+    addLog("Agente Screener v2 iniciado — Long + Short", "info");
+    addLog(`Sesión: ${dateStr} ${timeStr}`, "info");
+
+    try {
+      addLog("Conectando al proxy local (server.js)...", "info");
+
+      const res = await fetch("http://localhost:3000/anthropic", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": apiKey.trim(),
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-6",
+          max_tokens: 8000,
+          system: SYSTEM_PROMPT,
+          tools: [{ type: "web_search_20250305", name: "web_search" }],
+          messages: [{
+            role: "user",
+            content: `Ejecuta el screener completo para hoy ${new Date().toISOString().split("T")[0]}. Sigue los 4 pasos: contexto macro, screener LONG, screener SHORT, verificación individual. Entrega SOLO JSON válido sin texto adicional ni bloques markdown.`
+          }]
+        })
+      });
+
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw new Error(e?.error?.message || `HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      const toolUses   = data.content?.filter((b) => b.type === "tool_use") || [];
+      const textBlocks = data.content?.filter((b) => b.type === "text")     || [];
+
+      if (toolUses.length > 0) {
+        addLog(`Búsquedas web ejecutadas: ${toolUses.length}`, "success");
+        toolUses.slice(0, 8).forEach((t) => {
+          const q = t.input?.query || t.input?.q || JSON.stringify(t.input).slice(0, 70);
+          addLog(`  🔍 ${q}`, "info");
+        });
+        if (toolUses.length > 8) addLog(`  ... y ${toolUses.length - 8} más`, "info");
+      }
+
+      addLog("Parseando respuesta...", "info");
+      const raw = textBlocks.map((b) => b.text || "").join("\n").trim();
+      if (!raw) throw new Error("Respuesta vacía del modelo.");
+
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        const match = raw.match(/\{[\s\S]*\}/);
+        if (!match) throw new Error("JSON no encontrado en la respuesta.");
+        parsed = JSON.parse(match[0].replace(/```json|```/g, "").trim());
+      }
+
+      if (!parsed.long_candidates && !parsed.short_candidates) {
+        throw new Error("Estructura inesperada: faltan long_candidates y short_candidates.");
+      }
+
+      const longs  = parsed.long_candidates  || [];
+      const shorts = parsed.short_candidates || [];
+      addLog(`Long: ${longs.length} candidatos | Short: ${shorts.length} candidatos`, "success");
+      addLog(`Alta confluencia — Long: ${parsed.cio_summary?.long_high ?? "?"} | Short: ${parsed.cio_summary?.short_high ?? "?"}`, "success");
+
+      const snap = buildMemorySnapshot(parsed);
+      saveMemory(snap);
+      setMemory(snap);
+      addLog("Snapshot guardado en memoria ✓", "success");
+      addLog("Screener completado ✓", "success");
+
+      setResult(parsed);
+      setStatus("done");
+      setActiveTab(longs.length > 0 ? "long" : "short");
+    } catch (err) {
+      addLog(`Error: ${err.message}`, "error");
+      setError(err.message);
+      setStatus("error");
+    } finally {
+      clearInterval(timerRef.current);
+    }
+  };
+
+  const longCandidates  = result?.long_candidates  || [];
+  const shortCandidates = result?.short_candidates || [];
+
+  return (
+    <div style={{ background: "#09090b", minHeight: "100vh", color: "#e4e4e7", fontFamily: "monospace" }}>
+
+      {/* HEADER */}
+      <div style={{ borderBottom: "1px solid #18181b", background: "#09090b", position: "sticky", top: 0, zIndex: 20 }}>
+        <div style={{ maxWidth: 860, margin: "0 auto", padding: "10px 16px", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div className={status === "running" ? "pulse" : ""}
+            style={{ width: 7, height: 7, borderRadius: "50%", flexShrink: 0,
+              background: status === "running" ? "#f59e0b" : status === "done" ? "#10b981" : "#3f3f46",
+              color: status === "running" ? "#f59e0b" : "#10b981" }} />
+          <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.2em", color: "#fbbf24" }}>SWING SCREENER</span>
+          <Tag color="zinc">v2.0</Tag>
+          <div style={{ flex: 1, height: 1, background: "#18181b", minWidth: 20 }} />
+          {/* API KEY INPUT */}
+          <input
+            type="password"
+            placeholder="sk-ant-... (API Key Anthropic)"
+            value={apiKey}
+            onChange={(e) => saveKey(e.target.value)}
+            style={{
+              background: "#18181b", border: "1px solid #27272a", borderRadius: 5,
+              color: "#a1a1aa", padding: "4px 10px", fontSize: 11, fontFamily: "monospace",
+              width: 220, outline: "none"
+            }}
+          />
+          <span style={{ fontSize: 9, color: "#3f3f46", letterSpacing: "0.08em", whiteSpace: "nowrap" }}>
+            {dateStr.toUpperCase()} · {timeStr}
+          </span>
+        </div>
+      </div>
+
+      <div style={{ maxWidth: 860, margin: "0 auto", padding: 16 }}>
+
+        <MemoryPanel memory={memory} onClear={clearMemory} />
+
+        {/* INTRO */}
+        {status === "idle" && (
+          <div style={{ border: "1px solid #18181b", borderRadius: 8, padding: 20, marginBottom: 16, background: "#0f0f11", animation: "fadeUp 0.4s ease" }}>
+            <div style={{ fontSize: 9, color: "#52525b", letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: 10 }}>
+              Agente Screener v2 — Long + Short · Scoring Determinista · Memoria de Precio
+            </div>
+            <p style={{ fontSize: 11, color: "#71717a", lineHeight: 1.8, marginBottom: 14 }}>
+              Escanea NYSE/NASDAQ con búsqueda web en tiempo real. Aplica scoring de 100 puntos por ticker
+              (umbral mínimo 70). Evalúa candidatos LONG y SHORT por sus propios indicadores individuales.
+              EMA9 como señal de timing de entrada. Requiere <strong style={{color:"#a1a1aa"}}>server.js corriendo</strong> en localhost:3000.
+            </p>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {["Claude Sonnet 4", "Web Search", "SMA 20/50/200 + EMA9", "RSI · MACD · ATR", "Long + Short", "Score ≥70", "Memoria persistente"].map((t) => (
+                <span key={t} style={{ fontSize: 9, padding: "2px 8px", border: "1px solid #27272a", borderRadius: 3, color: "#52525b", letterSpacing: "0.05em" }}>{t}</span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* RUN BUTTON */}
+        {(status === "idle" || status === "error") && (
+          <button onClick={runScreener} style={{
+            width: "100%", padding: 14, background: "transparent",
+            border: "1px solid #f59e0b", borderRadius: 8, cursor: "pointer",
+            color: "#fbbf24", fontFamily: "monospace", fontSize: 12,
+            fontWeight: 700, letterSpacing: "0.15em", marginBottom: 16,
+            transition: "background 0.2s"
+          }}
+            onMouseEnter={(e) => e.currentTarget.style.background = "#f59e0b12"}
+            onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}
+          >
+            ▶ EJECUTAR SCREENER LONG + SHORT
+          </button>
+        )}
+
+        {/* RUNNING */}
+        {status === "running" && (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14, padding: "10px 14px", border: "1px solid #78350f50", borderRadius: 8, background: "#78350f08" }}>
+            <div className="pulse" style={{ width: 6, height: 6, borderRadius: "50%", background: "#f59e0b", color: "#f59e0b" }} />
+            <span style={{ fontSize: 10, color: "#d97706", letterSpacing: "0.1em" }}>
+              ANALIZANDO MERCADO... {elapsed}s — Buscando long y short setups
+            </span>
+          </div>
+        )}
+
+        {/* LOG TERMINAL */}
+        {logs.length > 0 && (
+          <div className="log-scroll" style={{
+            border: "1px solid #18181b", borderRadius: 8, background: "#06060a",
+            padding: "10px 14px", marginBottom: 16, maxHeight: 150, overflowY: "auto"
+          }}>
+            <div style={{ fontSize: 8, color: "#27272a", letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 6 }}>Terminal</div>
+            {logs.map((l) => <LogLine key={l.id} text={l.text} type={l.type} />)}
+            <div ref={logsEndRef} />
+          </div>
+        )}
+
+        {/* ERROR */}
+        {status === "error" && error && (
+          <div style={{ border: "1px solid #7f1d1d", borderRadius: 8, padding: 16, marginBottom: 16, background: "#7f1d1d10" }}>
+            <div style={{ fontSize: 9, color: "#f87171", textTransform: "uppercase", letterSpacing: "0.1em", marginBottom: 6 }}>Error del Agente</div>
+            <p style={{ fontSize: 11, color: "#fca5a5", marginBottom: 6 }}>{error}</p>
+            <p style={{ fontSize: 10, color: "#52525b" }}>
+              Asegúrate de que <code style={{color:"#71717a"}}>node server.js</code> está corriendo y que la API Key es correcta.
+            </p>
+          </div>
+        )}
+
+        {/* RESULTS */}
+        {status === "done" && result && (
+          <div style={{ animation: "fadeUp 0.4s ease" }}>
+            <MacroPanel data={result.macro_context} />
+
+            <div style={{ display: "flex", gap: 0, marginBottom: 14, border: "1px solid #27272a", borderRadius: 8, overflow: "hidden" }}>
+              {[
+                { id: "long",  label: `▲ LONG (${longCandidates.length})`,  activeColor: "#10b981", activeBg: "#10b98112" },
+                { id: "short", label: `▼ SHORT (${shortCandidates.length})`, activeColor: "#ef4444", activeBg: "#ef444412" },
+              ].map((tab) => (
+                <button key={tab.id} onClick={() => setActiveTab(tab.id)} style={{
+                  flex: 1, padding: "10px 0",
+                  background: activeTab === tab.id ? tab.activeBg : "transparent",
+                  border: "none", borderRight: tab.id === "long" ? "1px solid #27272a" : "none",
+                  cursor: "pointer",
+                  color: activeTab === tab.id ? tab.activeColor : "#52525b",
+                  fontFamily: "monospace", fontSize: 11, fontWeight: 700, letterSpacing: "0.1em",
+                  transition: "all 0.2s"
+                }}>
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 8 }}>
+              {activeTab === "long" && (
+                longCandidates.length > 0
+                  ? longCandidates.map((c, i) => <CandidateCard key={c.ticker} c={c} index={i} direction="LONG" memory={memory} />)
+                  : <div style={{ textAlign: "center", padding: 32, color: "#3f3f46", fontSize: 11 }}>Sin candidatos long en esta sesión</div>
+              )}
+              {activeTab === "short" && (
+                shortCandidates.length > 0
+                  ? shortCandidates.map((c, i) => <CandidateCard key={c.ticker} c={c} index={i} direction="SHORT" memory={memory} />)
+                  : <div style={{ textAlign: "center", padding: 32, color: "#3f3f46", fontSize: 11 }}>Sin candidatos short en esta sesión</div>
+              )}
+            </div>
+
+            <CIOSummary data={result.cio_summary} totalLong={longCandidates.length} totalShort={shortCandidates.length} />
+
+            <div style={{ marginTop: 16, textAlign: "center" }}>
+              <button onClick={runScreener} style={{
+                padding: "8px 20px", background: "transparent",
+                border: "1px solid #27272a", borderRadius: 6, cursor: "pointer",
+                color: "#52525b", fontFamily: "monospace", fontSize: 10, letterSpacing: "0.1em",
+                transition: "all 0.2s"
+              }}
+                onMouseEnter={(e) => { e.currentTarget.style.borderColor = "#52525b"; e.currentTarget.style.color = "#a1a1aa"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.borderColor = "#27272a"; e.currentTarget.style.color = "#52525b"; }}
+              >
+                ↺ NUEVA EJECUCIÓN
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<ScreenerV2 />);
+</script>
+</body>
+</html>
